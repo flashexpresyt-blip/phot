@@ -1,0 +1,57 @@
+name: Zbuduj Phot (IPA)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wersja Xcode
+        run: xcodebuild -version
+
+      - name: Zainstaluj XcodeGen
+        run: brew install xcodegen
+
+      - name: Pobierz model głębi (Depth Anything V2)
+        run: python3 scripts/download_model.py
+
+      - name: Wygeneruj projekt Xcode
+        run: xcodegen generate
+
+      - name: Zbuduj aplikację (bez podpisu)
+        run: |
+          set -o pipefail
+          xcodebuild -project Phot.xcodeproj -target Phot -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*Phot|BUILD" || true
+          test -d build/Release-iphoneos/Phot.app || (echo "::error::Budowanie nie powiodło się – zobacz build.log"; grep -n "error:" build.log | head -50; exit 1)
+
+      - name: Spakuj Phot.ipa
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R build/Release-iphoneos/Phot.app Payload/
+          echo "Zawartość aplikacji:"; ls Payload/Phot.app
+          ls Payload/Phot.app/Models 2>/dev/null || echo "::warning::Brak modelu głębi w aplikacji"
+          zip -qry Phot.ipa Payload
+          ls -lh Phot.ipa
+
+      - name: Udostępnij Phot.ipa do pobrania
+        uses: actions/upload-artifact@v4
+        with:
+          name: Phot-ipa
+          path: Phot.ipa
+          retention-days: 30
+
+      - name: Udostępnij log budowania
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
